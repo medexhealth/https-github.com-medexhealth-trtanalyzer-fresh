@@ -374,7 +374,7 @@ const App = () => {
     const [formData, setFormData] = useState({
         injectionFrequency: '',
         bloodTestTiming: '',
-        labs: { totalTestosterone: '', freeTestosterone: '', estradiol: '', hematocrit: '' },
+        labs: { totalTestosterone: '', freeTestosterone: '', estradiol: '', hematocrit: '', shbg: '' },
         units: { totalTestosterone: 'ng/dL', freeTestosterone: 'pg/mL', estradiol: 'pg/mL', hematocrit: '%' },
         symptoms: [],
         weeklyDose: '',
@@ -711,6 +711,14 @@ const App = () => {
                                                 </select>
                                             </div>
                                             <input type="number" min="0" name="hematocrit" id="hematocrit" value={formData.labs.hematocrit} onChange={handleLabChange} className="w-full bg-gray-800/70 border border-gray-700 text-white rounded-lg p-3 focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 transition" placeholder="e.g., 48.5" required />
+                                        </div>
+                                        <div>
+                                            <div className="flex items-center justify-between mb-2">
+                                                <label htmlFor="shbg" className="block text-sm font-medium text-gray-300">SHBG <span className="text-gray-500">(optional)</span></label>
+                                                <span className="text-gray-500 text-xs px-2 py-1">nmol/L</span>
+                                            </div>
+                                            <input type="number" min="0" name="shbg" id="shbg" value={formData.labs.shbg || ''} onChange={handleLabChange} className="w-full bg-gray-800/70 border border-gray-700 text-white rounded-lg p-3 focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 transition" placeholder="optional" />
+                                            <p className="text-xs text-gray-500 mt-1">If you have it, we use it to double-check your Free T.</p>
                                         </div>
                                     </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-6 mt-6">
