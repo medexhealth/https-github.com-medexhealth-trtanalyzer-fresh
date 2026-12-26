@@ -120,6 +120,60 @@ function enforceDoseOrder(text) {
   return t.slice(0, start) + body.replace(/\n+$/, "\n") + t.slice(end);
 }
 
+// --- Free T cross-check against SHBG (Vermeulen 1999; albumin assumed 4.3 g/dL) ---
+// Runs only when Total T and SHBG are both entered. The entered Free T is never converted.
+function vermeulenFreeT(ttNgDl, shbgNmol) {
+  const T = ttNgDl * 0.0347e-9;            // mol/L
+  const S = shbgNmol * 1e-9;               // mol/L
+  const A = 43 / 69000;                    // albumin 4.3 g/dL in mol/L
+  const N = 1 + 3.6e4 * A;
+  const a = N * 1e9, b = N + 1e9 * (S - T), c = -T;
+  const F = (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a);
+  return (F * 1e9 / 0.0347) * 10;          // pg/mL
+}
+function freeTCrossCheck(labs) {
+  const tt = parseFloat(labs && labs.totalTestosterone), sh = parseFloat(labs && labs.shbg), ft = parseFloat(labs && labs.freeTestosterone);
+  if (!(tt > 0) || !(sh > 0) || !(ft > 0)) return null;
+  const calc = vermeulenFreeT(tt, sh);
+  if (!(calc > 0)) return null;
+  const ratio = ft / calc;
+  const band = ratio < 0.30 ? "low" : ratio < 0.50 ? "mid" : ratio <= 2.0 ? "ok" : "high";
+  return { tt, sh, ft, calc: Math.round(calc), ratio, band };
+}
+const CROSS_CHECK_SMALL_PRINT = "*About this estimate: it assumes a typical albumin (4.3 g/dL); a low or high albumin moves it by roughly 10\u201315%. The equation runs about 19% above a research-grade dialysis measurement on average. It was validated in untreated men, not men on TRT, so treat it as a check on test type and units, not as your free T.*";
+function crossCheckBlock(cc) {
+  const base = "From your total T (" + cc.tt + " ng/dL) and SHBG (" + cc.sh + " nmol/L), the standard equation would expect a free T of roughly " + cc.calc + " pg/mL";
+  let body;
+  if (cc.band === "ok") {
+    body = "**SHBG cross-check: your free T fits your SHBG.** " + base + ", and the " + cc.ft + " you entered is in line with that, so it can be read as entered.";
+  } else if (cc.band === "mid") {
+    body = "**SHBG cross-check: your free T doesn\u2019t line up well with your SHBG.** " + base + "; you entered " + cc.ft + ". Before reading your number as low, check the test name and the unit printed on your report.";
+  } else if (cc.band === "low") {
+    body = "**SHBG cross-check: your free T can\u2019t be read against the 100\u2013200 target as entered.** " + base + " (an estimate, not your result); you entered " + cc.ft + ". A number this far below usually means a \u201cdirect\u201d (analog) test, which runs on a much smaller scale, or a result in ng/dL entered as pg/mL. The numbers alone can\u2019t tell which.\n\n**To know for sure:** check the test name and unit on your report. For a number you can rely on, ask for free testosterone by equilibrium dialysis.";
+  } else {
+    body = "**SHBG cross-check: your free T is higher than your SHBG would predict.** " + base + "; you entered " + cc.ft + ". Check the unit first: a result in pmol/L entered as pg/mL reads about 3.5 times too high (" + cc.ft + " pmol/L is about " + Math.round(cc.ft / 3.47) + " pg/mL). Then check the SHBG value. Your symptoms carry more weight than this number.";
+  }
+  return body + "\n\n" + CROSS_CHECK_SMALL_PRINT;
+}
+// Instructions for the model so the rest of the report agrees with the code-written cross-check.
+function crossCheckInstruction(cc) {
+  const head = "\n\nFREE T CROSS-CHECK (computed by code from Total T and SHBG; expected free T about " + cc.calc + " pg/mL, entered " + cc.ft + " pg/mL). A paragraph titled \"SHBG cross-check\" is added to the report automatically. Do NOT write your own cross-check paragraph, do not repeat the equation, albumin or validation details, and never convert or \"correct\" the entered number. ";
+  if (cc.band === "ok") return head + "Result: CONSISTENT. Read the entered Free T as usual against the target.";
+  if (cc.band === "mid") return head + "Result: DOES NOT LINE UP WELL. Do not call the entered Free T low, high or in range. Free T flag line must be 🟡 and say it doesn\u2019t line up with his SHBG and that the test name and unit are worth checking. Do not base any dose-direction question on Free T; lean on symptoms, estradiol and hematocrit. Include one prescriber question asking which free testosterone method was used and whether a free testosterone by equilibrium dialysis is worth getting.";
+  if (cc.band === "low") return head + "Result: LOOKS LIKE A DIRECT (ANALOG) TEST OR A UNIT MIX-UP. Do NOT read the entered Free T against the 100-200 target, do NOT call it low, and do NOT match the 'too little' pattern on Free T. Free T flag line must be 🟡 and say it can\u2019t be read against the target as entered (likely a direct test or a unit mix-up). Never suggest or hint at a dose increase because of this number; lean on symptoms, estradiol and hematocrit. Include one prescriber question asking for free testosterone by equilibrium dialysis (with total testosterone by mass spectrometry).";
+  return head + "Result: HIGHER THAN EXPECTED FOR THIS SHBG. Do NOT call it 'too much' on the Free T number alone. Free T flag line must be 🟡 and say it is higher than his SHBG would predict and the unit is worth checking first. Lean on symptoms, estradiol and hematocrit for the pattern. Include one prescriber question about confirming the unit and method of the free testosterone result.";
+}
+// Puts the code-written cross-check at the top of the lab section.
+function insertCrossCheck(text, block) {
+  const t = String(text || "");
+  const h = "### Lab Interpretation in Context";
+  const i = t.indexOf(h);
+  if (i >= 0) { const e = t.indexOf("\n", i); const at = e < 0 ? t.length : e; return t.slice(0, at) + "\n\n" + block + "\n" + t.slice(at); }
+  const q = t.indexOf("### Questions for Your Prescriber");
+  if (q >= 0) return t.slice(0, q) + block + "\n\n" + t.slice(q);
+  return t + "\n\n" + block;
+}
+
 export const handler = async (event) => {
   // Add detailed logging for diagnostics
   console.log("--- 'analyze' function handler invoked ---");
@@ -195,7 +249,9 @@ WORDING:
 FREE TESTOSTERONE INTERPRETATION:
 - Target range: 100-200 pg/mL (varies by age, symptoms, individual response). A bit above 200 can be fine if the patient feels well, but no one should need more than about 240 pg/mL to feel good. Above ~240 pg/mL, treat it as likely more than this person needs, especially with "too much" symptoms.
 - Note: all Free T values in this app are in pg/mL (1 ng/dL = 10 pg/mL)
-- Test method matters: Free T is most trustworthy when measured by LC/MS (mass spectrometry) or equilibrium dialysis. Calculated values and direct/analog immunoassays (for example Labcorp's direct Free T, reference roughly 9-25 pg/mL) run on a different, much lower scale. If a value looks like that lower scale (a single-digit or low double-digit number), do not call it dangerously low; explain the scale difference and suggest an LC/MS retest before drawing conclusions.
+- Test method matters. Best to worst: (1) equilibrium dialysis, (2) ultrafiltration, (3) calculated from total T, SHBG and albumin, (4) direct (analog) immunoassay. Mass spectrometry (LC-MS/MS) measures the TOTAL testosterone; dialysis or ultrafiltration gives the percent that is free. Never write "free T by LC/MS". The first three run on roughly the same scale; a direct (analog) test runs on a much lower scale (often a single-digit or low double-digit pg/mL number) and does not reliably reflect true free T. If a value looks like that lower scale, do not call it low; say it looks like a direct test or a unit mix-up (ng/dL entered as pg/mL), ask him to check the test name and unit on his report, and suggest free testosterone by equilibrium dialysis. Never convert a direct result into another scale. Bioavailable testosterone and the free androgen index are not free testosterone.
+- Scale of the target: the 100-200 pg/mL target assumes a dialysis-type free testosterone on a scale like Labcorp's (52-280 pg/mL). Some labs print a lower range (for example 35-155 pg/mL). Tell him to compare his number to the range printed on his own report first, and to track results on the same lab and method over time.
+- Never mention age bands or age-specific reference ranges.
 - Context matters: Peak vs Trough vs Mid-cycle timing
 - Peak (1-2 days post-injection): Shows maximum exposure—critical for optimization
 - Trough (day of next injection): Shows minimum levels
@@ -281,7 +337,7 @@ MOOD: THREE SYSTEMS TESTOSTERONE HELPS BALANCE:
 - Testosterone is not a first-line antidepressant; its mood benefit is strongest in men who are truly low.
 
 IF LABS LOOK GOOD BUT THEY DON'T FEEL GOOD:
-- Stay in the TRT lane. First confirm whether the levels are truly in the optimal range: Free T measured by LC/MS, correct timing (peak vs trough), and a steady dose. Bring up iron (ferritin) ONLY when there is a specific reason: he donates blood (or did in the past year), hematocrit is high or rising, he feels worse after donations, or he feels worse over time despite good numbers while donating. Otherwise do not mention ferritin. Never call ferritin or iron a "co-factor" of testosterone, and never present it as a general fatigue screen.
+- Stay in the TRT lane. First confirm whether the levels are truly in the optimal range: Free T from a dialysis-type test (equilibrium dialysis or ultrafiltration), correct timing (peak vs trough), and a steady dose. Bring up iron (ferritin) ONLY when there is a specific reason: he donates blood (or did in the past year), hematocrit is high or rising, he feels worse after donations, or he feels worse over time despite good numbers while donating. Otherwise do not mention ferritin. Never call ferritin or iron a "co-factor" of testosterone, and never present it as a general fatigue screen.
 - You may briefly note that other health factors can also matter and are worth reviewing with their doctor, but do not turn the report into a general lab workup.
 
 SYMPTOM CORRELATION PATTERNS:
@@ -320,7 +376,7 @@ Include Hematocrit, Estradiol, and Free Testosterone (and Total Testosterone if 
 Synthesize the complete picture: do the numbers and symptoms resemble the framework's 'dialed in', 'too much' (common) or 'too little' pattern? Apply the Wired and Tired vs Just Plain Tired framework.
 
 ### Lab Interpretation in Context
-- Free Testosterone: Interpret based on timing (peak/trough/mid). Reference target 100-200 pg/mL. Peak levels are critical for understanding too much symptoms.
+- Free Testosterone: Interpret based on timing (peak/trough/mid). Reference target 100-200 pg/mL. The first time you cite the target, add this sentence once: "This target assumes a dialysis-type free testosterone on a scale like Labcorp's (52–280 pg/mL). If your lab prints a different range, compare your number to your own lab's range first, then look at where it falls within that range." Peak levels are critical for understanding too much symptoms.
 - Estradiol: Interpret based on target 25-40 pg/mL (up to 50 acceptable if asymptomatic). Note E2 fluctuates with T. ALWAYS state which estradiol test type the patient reported (LC/MS or standard immunoassay, or not sure) and how this affects interpretation (standard tests read 10-20% higher than actual).
 - Hematocrit: Flag if >52%. Use the reported donation timing (a donation within 3 weeks before the draw makes the reading unreliable) and note that dehydration can raise a single reading. Suggest a sleep study if it is climbing with snoring or unrefreshing sleep, and a ferritin check if they donate regularly or feel worse after donating.
 - Context: How do these numbers relate to injection timing and symptom pattern?
@@ -390,6 +446,8 @@ CRITICAL CONSTRAINTS:
       ? `\n\nUNIT PRESENTATION: The patient entered their lab values in these units — Total T: ${U.totalTestosterone}, Free T: ${U.freeTestosterone}, Estradiol: ${U.estradiol}, Hematocrit: ${U.hematocrit}. In your report, refer to the patient's lab values using THEIR units (the first value shown for each lab above); the US-standard equivalents in parentheses are only for your reference-range comparison. When you cite a target or reference range, also express it in the patient's units so they can compare directly. Approximate conversions: Total T nmol/L = ng/dL x 0.0347; Free T pmol/L = pg/mL x 3.47 and 1 ng/dL = 10 pg/mL; Estradiol pmol/L = pg/mL x 3.67; Hematocrit L/L = % x 0.01.`
       : '';
 
+    const cc = freeTCrossCheck(formData.labs);
+    const ccInstruction = cc ? crossCheckInstruction(cc) : '';
     const userPrompt = `Analyze my TRT results:
 - Injection Frequency: ${formData.injectionFrequency}
 - Blood Test Timing: ${formData.bloodTestTiming}
@@ -397,12 +455,13 @@ ${labLine('Total Testosterone', 'totalTestosterone')}
 ${labLine('Free Testosterone', 'freeTestosterone')}
 ${labLine('Estradiol (Sensitive)', 'estradiol')}
 ${labLine('Hematocrit', 'hematocrit')}
+- SHBG: ${formData.labs && formData.labs.shbg ? formData.labs.shbg + ' nmol/L' : 'Not provided'}
 - Weekly Dose: ${formData.weeklyDose ? formData.weeklyDose + ' mg/week' : 'Not provided'}
 - Estradiol Test Type: ${formData.e2TestType || 'Not provided'}
 - Blood Donation Timing: ${formData.recentDonation || 'Not provided'}
 - Main Goal: ${formData.primaryGoal || 'Not provided'}
 - How Close to That Goal: ${formData.goalProgress || 'Not provided'}
-- Current Symptoms: ${formData.symptoms.join(', ')}${unitInstruction}`;
+- Current Symptoms: ${formData.symptoms.join(', ')}${unitInstruction}${ccInstruction}`;
 
     console.log("Sending request to Gemini API...");
 
@@ -440,7 +499,7 @@ ${labLine('Hematocrit', 'hematocrit')}
     return {
       statusCode: 200,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ result: withAiLine(enforceDoseOrder(response.text)), analysesRemaining: Math.max(0, ANALYSIS_CAP - purchase.used - 1) }),
+      body: JSON.stringify({ result: withAiLine(cc ? insertCrossCheck(enforceDoseOrder(response.text), crossCheckBlock(cc)) : enforceDoseOrder(response.text)), analysesRemaining: Math.max(0, ANALYSIS_CAP - purchase.used - 1) }),
     };
   } catch (error) {
     console.error("Error in Netlify function:", error);
