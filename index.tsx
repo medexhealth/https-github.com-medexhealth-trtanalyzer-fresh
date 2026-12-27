@@ -237,7 +237,8 @@ const ResultDisplay = ({ result, onReset }) => {
         const guideTitle = "### Doctor Discussion Guide";
         const disclaimerTitle = "### Important Disclaimer";
         const newGuideTitle = "### Questions for Your Prescriber";
-        const startIndex = result.indexOf(newGuideTitle) !== -1 ? result.indexOf(newGuideTitle) : result.indexOf(guideTitle);
+        const doctorTitle = "### What to Raise With Your Doctor";
+        const startIndex = result.indexOf(doctorTitle) !== -1 ? result.indexOf(doctorTitle) : (result.indexOf(newGuideTitle) !== -1 ? result.indexOf(newGuideTitle) : result.indexOf(guideTitle));
 
         if (startIndex === -1) {
             console.error("Could not find the discussion guide section to copy.");
