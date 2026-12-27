@@ -90,34 +90,88 @@ function withAiLine(text) {
   return AI_LINE + "\n\n" + body;
 }
 
-const TIME_ON_DOSE_ITEM = '**"Have I been on this exact dose long enough (at least 6 weeks) to judge it, or should we give it more time and recheck before changing anything?"**\n  *What the framework generally says:* A dose needs about 6 weeks to reach a steady state, and longer for tissue effects. Judging or changing it sooner can be misleading, so the framework generally gives the current dose enough time before a small step up is considered.';
-// If any prescriber question leans toward raising the dose, make sure the time-on-dose question comes first.
+const TIME_ON_DOSE_ITEM = "**Before any step up, time on your current dose matters.** A dose needs about 6 weeks to reach a steady state, and longer for tissue effects, so judging or changing it sooner can be misleading.\n  **Worth raising with your doctor:** first confirm you have been on this exact dose at least 6 weeks. If not, the framework generally gives the current dose more time and rechecks before a small step up is considered.";
+const DOCTOR_HEADINGS = ["### What to Raise With Your Doctor", "### Questions for Your Prescriber"];
+// If any item leans toward raising the dose without the time-on-dose check, add that check as the first item.
 function enforceDoseOrder(text) {
   let t = String(text || "").replace(/\bThe most logical next step\b/g, "One thing worth discussing").replace(/\b(?:is )?the most logical next step\b/gi, "is worth discussing").replace(/\bconfirms that\b/g, "suggests that").replace(/\bconfirms\b/g, "supports");
-  const h = "### Questions for Your Prescriber";
-  const i = t.indexOf(h);
+  // Always start the "Worth raising" part on its own indented line.
+  t = t.replace(/[ \t]*\n?[ \t]*\*\*Worth raising with your doctor:\*\*/g, "\n  **Worth raising with your doctor:**");
+  let i = -1, h = "";
+  for (const cand of DOCTOR_HEADINGS) { const k = t.indexOf(cand); if (k >= 0) { i = k; h = cand; break; } }
   if (i < 0) return t;
+  if (h !== DOCTOR_HEADINGS[0]) { t = t.slice(0, i) + DOCTOR_HEADINGS[0] + t.slice(i + h.length); h = DOCTOR_HEADINGS[0]; }
   const start = i + h.length;
   const nx = t.indexOf("\n### ", start);
   const end = nx < 0 ? t.length : nx;
   const lines = t.slice(start, end).split("\n");
-  const isStart = l => /^\s*(?:[-*]|\d+\.)\s+\*\*/.test(l) || /^\s*(?:[-*]|\d+\.)\s+"/.test(l);
+  const isStart = l => /^(?:[-*]|\d+\.)\s+\*\*/.test(l) || /^(?:[-*]|\d+\.)\s+"/.test(l);
   const pre = []; const items = [];
   for (const l of lines) { if (isStart(l)) items.push([l]); else if (items.length) items[items.length - 1].push(l); else pre.push(l); }
   if (!items.length) return t;
-  const first = it => it[0];
-  const incRe = /\b(increase|step up|step-up|raise|raising|higher dose|upward|bump)\b/i;
-  const timeRe = /(long enough|steady state|how long have|more time|at least 6 weeks|six weeks)/i;
-  if (!items.some(it => incRe.test(first(it)) && !timeRe.test(first(it)))) return t;
-  const k = items.findIndex(it => timeRe.test(first(it)));
-  if (k === 0) return t;
-  const numbered = /^\s*\d+\./.test(items[0][0]);
-  let ordered;
-  if (k > 0) { ordered = [items[k], ...items.filter((_, j) => j !== k)]; }
-  else { ordered = [["- " + TIME_ON_DOSE_ITEM, ""], ...items]; }
-  ordered = ordered.map((it, n) => { const c = it.slice(); c[0] = c[0].replace(/^\s*(?:[-*]|\d+\.)\s+/, numbered ? (n + 1) + ". " : "- "); if (c[c.length - 1].trim() !== "") c.push(""); return c; });
+  const whole = it => it.join("\n");
+  const incRe = /\b(step up|step-up|dose increase|small increase|increase (?:in|to|of) (?:my|your|the) (?:weekly )?dose|higher dose|upward adjustment)\b/i;
+  const timeRe = /(long enough|at least 6 weeks|at least six weeks)/i;
+  if (!items.some(it => incRe.test(whole(it)) && !timeRe.test(whole(it)))) return t;
+  const numbered = /^\d+\./.test(items[0][0]);
+  let ordered = [["- " + TIME_ON_DOSE_ITEM, ""], ...items];
+  ordered = ordered.map((it, n) => { const c = it.slice(); c[0] = c[0].replace(/^(?:[-*]|\d+\.)\s+/, numbered ? (n + 1) + ". " : "- "); if (c[c.length - 1].trim() !== "") c.push(""); return c; });
   const body = pre.join("\n") + (pre.length ? "\n" : "") + ordered.map(it => it.join("\n")).join("\n");
   return t.slice(0, start) + body.replace(/\n+$/, "\n") + t.slice(end);
+}
+
+// --- Free T cross-check against SHBG (Vermeulen 1999; albumin assumed 4.3 g/dL) ---
+// Runs only when Total T and SHBG are both entered. The entered Free T is never converted.
+function vermeulenFreeT(ttNgDl, shbgNmol) {
+  const T = ttNgDl * 0.0347e-9;            // mol/L
+  const S = shbgNmol * 1e-9;               // mol/L
+  const A = 43 / 69000;                    // albumin 4.3 g/dL in mol/L
+  const N = 1 + 3.6e4 * A;
+  const a = N * 1e9, b = N + 1e9 * (S - T), c = -T;
+  const F = (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a);
+  return (F * 1e9 / 0.0347) * 10;          // pg/mL
+}
+function freeTCrossCheck(labs) {
+  const tt = parseFloat(labs && labs.totalTestosterone), sh = parseFloat(labs && labs.shbg), ft = parseFloat(labs && labs.freeTestosterone);
+  if (!(tt > 0) || !(sh > 0) || !(ft > 0)) return null;
+  const calc = vermeulenFreeT(tt, sh);
+  if (!(calc > 0)) return null;
+  const ratio = ft / calc;
+  const band = ratio < 0.30 ? "low" : ratio < 0.50 ? "mid" : ratio <= 2.0 ? "ok" : "high";
+  return { tt, sh, ft, calc: Math.round(calc), ratio, band };
+}
+const CROSS_CHECK_SMALL_PRINT = "*About this estimate: it assumes a typical albumin (4.3 g/dL); a low or high albumin moves it by roughly 10\u201315%. The equation runs about 19% above a research-grade dialysis measurement on average. It was validated in untreated men, not men on TRT, so treat it as a check on test type and units, not as your free T.*";
+function crossCheckBlock(cc) {
+  const base = "From your total T (" + cc.tt + " ng/dL) and SHBG (" + cc.sh + " nmol/L), the standard equation would expect a free T of roughly " + cc.calc + " pg/mL";
+  let body;
+  if (cc.band === "ok") {
+    body = "**SHBG cross-check: your free T fits your SHBG.** " + base + ", and the " + cc.ft + " you entered is in line with that, so it can be read as entered.";
+  } else if (cc.band === "mid") {
+    body = "**SHBG cross-check: your free T doesn\u2019t line up well with your SHBG.** " + base + "; you entered " + cc.ft + ". Before reading your number as low, check the test name and the unit printed on your report.";
+  } else if (cc.band === "low") {
+    body = "**SHBG cross-check: your free T can\u2019t be read against the 100\u2013200 target as entered.** " + base + " (an estimate, not your result); you entered " + cc.ft + ". A number this far below usually means a \u201cdirect\u201d (analog) test, which runs on a much smaller scale, or a result in ng/dL entered as pg/mL. The numbers alone can\u2019t tell which.\n\n**To know for sure:** check the test name and unit on your report. For a number you can rely on, ask for free testosterone by equilibrium dialysis.";
+  } else {
+    body = "**SHBG cross-check: your free T is higher than your SHBG would predict.** " + base + "; you entered " + cc.ft + ". Check the unit first: a result in pmol/L entered as pg/mL reads about 3.5 times too high (" + cc.ft + " pmol/L is about " + Math.round(cc.ft / 3.47) + " pg/mL). Then check the SHBG value. Your symptoms carry more weight than this number.";
+  }
+  return body + "\n\n" + CROSS_CHECK_SMALL_PRINT;
+}
+// Instructions for the model so the rest of the report agrees with the code-written cross-check.
+function crossCheckInstruction(cc) {
+  const head = "\n\nFREE T CROSS-CHECK (computed by code from Total T and SHBG; expected free T about " + cc.calc + " pg/mL, entered " + cc.ft + " pg/mL). A paragraph titled \"SHBG cross-check\" is added to the report automatically. Do NOT write your own cross-check paragraph, do not repeat the equation, albumin or validation details, and never convert or \"correct\" the entered number. ";
+  if (cc.band === "ok") return head + "Result: CONSISTENT. Read the entered Free T as usual against the target.";
+  if (cc.band === "mid") return head + "Result: DOES NOT LINE UP WELL. Do not call the entered Free T low, high or in range. Do not say which problem it is: do not name a direct test, an immunoassay, a unit mix-up or any other cause anywhere in the report; only say it does not line up and ask him to check the method name and units. Free T flag line must be 🟡 and say it doesn\u2019t line up with his SHBG and that the test name and unit are worth checking. Do not base any dose-direction question on Free T; lean on symptoms, estradiol and hematocrit. Include one item in the What to Raise With Your Doctor section asking which free testosterone method was used and whether a free testosterone by equilibrium dialysis is worth getting.";
+  if (cc.band === "low") return head + "Result: LOOKS LIKE A DIRECT (ANALOG) TEST OR A UNIT MIX-UP. Do NOT read the entered Free T against the 100-200 target, do NOT call it low, and do NOT match the 'too little' pattern on Free T. Free T flag line must be 🟡 and say it can\u2019t be read against the target as entered (likely a direct test or a unit mix-up). Never suggest or hint at a dose increase because of this number; lean on symptoms, estradiol and hematocrit. Include one item in the What to Raise With Your Doctor section asking for free testosterone by equilibrium dialysis (with total testosterone by mass spectrometry).";
+  return head + "Result: HIGHER THAN EXPECTED FOR THIS SHBG. Do NOT call it 'too much' on the Free T number alone. Free T flag line must be 🟡 and say it is higher than his SHBG would predict and the unit is worth checking first. The only unit mix-up that makes a number read too HIGH is pmol/L entered as pg/mL. Never say that ng/dL entered as pg/mL or a direct (analog) test explains a high number; both of those read LOWER. Lean on symptoms, estradiol and hematocrit for the pattern. Include one item in the What to Raise With Your Doctor section about confirming the unit and method of the free testosterone result.";
+}
+// Puts the code-written cross-check at the top of the lab section.
+function insertCrossCheck(text, block) {
+  const t = String(text || "");
+  const h = "### Lab Interpretation in Context";
+  const i = t.indexOf(h);
+  if (i >= 0) { const e = t.indexOf("\n", i); const at = e < 0 ? t.length : e; return t.slice(0, at) + "\n\n" + block + "\n" + t.slice(at); }
+  const q = t.indexOf("### What to Raise With Your Doctor");
+  if (q >= 0) return t.slice(0, q) + block + "\n\n" + t.slice(q);
+  return t + "\n\n" + block;
 }
 
 export const handler = async (event) => {
@@ -190,12 +244,15 @@ BEFORE SUGGESTING ANY DOSE INCREASE:
 - Never use the words "confirms", "clearance" or "complete safety" about a lab value; describe what a number fits with instead.
 
 WORDING:
+- Write in English only, using plain Latin letters; never output a character from another script. Never call a mid-cycle or trough draw a "peak level".
 - Describe draw timing only with these exact terms: "peak", "mid-cycle" or "trough". Never invent other terms (for example, never write "mid-chain").
 
 FREE TESTOSTERONE INTERPRETATION:
 - Target range: 100-200 pg/mL (varies by age, symptoms, individual response). A bit above 200 can be fine if the patient feels well, but no one should need more than about 240 pg/mL to feel good. Above ~240 pg/mL, treat it as likely more than this person needs, especially with "too much" symptoms.
 - Note: all Free T values in this app are in pg/mL (1 ng/dL = 10 pg/mL)
-- Test method matters: Free T is most trustworthy when measured by LC/MS (mass spectrometry) or equilibrium dialysis. Calculated values and direct/analog immunoassays (for example Labcorp's direct Free T, reference roughly 9-25 pg/mL) run on a different, much lower scale. If a value looks like that lower scale (a single-digit or low double-digit number), do not call it dangerously low; explain the scale difference and suggest an LC/MS retest before drawing conclusions.
+- Test method matters. Best to worst: (1) equilibrium dialysis, (2) ultrafiltration, (3) calculated from total T, SHBG and albumin, (4) direct (analog) immunoassay. Mass spectrometry (LC-MS/MS) measures the TOTAL testosterone; dialysis or ultrafiltration gives the percent that is free. Never write "free T by LC/MS". The first three run on roughly the same scale; a direct (analog) test runs on a much lower scale (often a single-digit or low double-digit pg/mL number) and does not reliably reflect true free T. If a value looks like that lower scale, do not call it low; say it looks like a direct test or a unit mix-up (ng/dL entered as pg/mL), ask him to check the test name and unit on his report, and suggest free testosterone by equilibrium dialysis. Never convert a direct result into another scale. Bioavailable testosterone and the free androgen index are not free testosterone.
+- Scale of the target: the 100-200 pg/mL target assumes a dialysis-type free testosterone on a scale like Labcorp's (52-280 pg/mL). Some labs print a lower range (for example 35-155 pg/mL). Tell him to compare his number to the range printed on his own report first, and to track results on the same lab and method over time.
+- Never mention age bands or age-specific reference ranges.
 - Context matters: Peak vs Trough vs Mid-cycle timing
 - Peak (1-2 days post-injection): Shows maximum exposure—critical for optimization
 - Trough (day of next injection): Shows minimum levels
@@ -281,7 +338,7 @@ MOOD: THREE SYSTEMS TESTOSTERONE HELPS BALANCE:
 - Testosterone is not a first-line antidepressant; its mood benefit is strongest in men who are truly low.
 
 IF LABS LOOK GOOD BUT THEY DON'T FEEL GOOD:
-- Stay in the TRT lane. First confirm whether the levels are truly in the optimal range: Free T measured by LC/MS, correct timing (peak vs trough), and a steady dose. Bring up iron (ferritin) ONLY when there is a specific reason: he donates blood (or did in the past year), hematocrit is high or rising, he feels worse after donations, or he feels worse over time despite good numbers while donating. Otherwise do not mention ferritin. Never call ferritin or iron a "co-factor" of testosterone, and never present it as a general fatigue screen.
+- Stay in the TRT lane. First confirm whether the levels are truly in the optimal range: Free T from a dialysis-type test (equilibrium dialysis or ultrafiltration), correct timing (peak vs trough), and a steady dose. Bring up iron (ferritin) ONLY when there is a specific reason: he donates blood (or did in the past year), hematocrit is high or rising, he feels worse after donations, or he feels worse over time despite good numbers while donating. Otherwise do not mention ferritin. Never call ferritin or iron a "co-factor" of testosterone, and never present it as a general fatigue screen.
 - You may briefly note that other health factors can also matter and are worth reviewing with their doctor, but do not turn the report into a general lab workup.
 
 SYMPTOM CORRELATION PATTERNS:
@@ -320,7 +377,7 @@ Include Hematocrit, Estradiol, and Free Testosterone (and Total Testosterone if 
 Synthesize the complete picture: do the numbers and symptoms resemble the framework's 'dialed in', 'too much' (common) or 'too little' pattern? Apply the Wired and Tired vs Just Plain Tired framework.
 
 ### Lab Interpretation in Context
-- Free Testosterone: Interpret based on timing (peak/trough/mid). Reference target 100-200 pg/mL. Peak levels are critical for understanding too much symptoms.
+- Free Testosterone: Interpret based on timing (peak/trough/mid). Reference target 100-200 pg/mL. The first time you cite the target, add this sentence once: "This target assumes a dialysis-type free testosterone on a scale like Labcorp's (52–280 pg/mL). If your lab prints a different range, compare your number to your own lab's range first, then look at where it falls within that range." Peak levels are critical for understanding too much symptoms.
 - Estradiol: Interpret based on target 25-40 pg/mL (up to 50 acceptable if asymptomatic). Note E2 fluctuates with T. ALWAYS state which estradiol test type the patient reported (LC/MS or standard immunoassay, or not sure) and how this affects interpretation (standard tests read 10-20% higher than actual).
 - Hematocrit: Flag if >52%. Use the reported donation timing (a donation within 3 weeks before the draw makes the reading unreliable) and note that dehydration can raise a single reading. Suggest a sleep study if it is climbing with snoring or unrefreshing sleep, and a ferritin check if they donate regularly or feel worse after donating.
 - Context: How do these numbers relate to injection timing and symptom pattern?
@@ -337,20 +394,19 @@ Explain likely mechanisms using your clinical concepts. Use cautious language (c
 - Individual variation (COMT concept) if surprising response
 - Four-Phase System principles for optimization
 
-### Questions for Your Prescriber
-Give 4-5 items. Each item has two parts:
-1. A bold question in the first person that the user can read aloud to their prescriber. It should name the direction the framework points for this pattern (for example "would a small step down, or splitting my dose, make sense for me?") and give the reason from their own numbers and symptoms.
-2. On the next line, starting with "*What the framework generally says:*", 1-3 sentences of general education in the third person: what is commonly seen or done in scenarios like this and why, and what timeline is typical, ending with a short reminder that individuals differ. Style examples: "In scenarios like this, estradiol in this range often goes along with low libido, though other variables may be at play in your situation." / "Generally a new steady state and a change in symptoms show up around the 6-week mark, but each person is different." / "The framework adjusts in small steps, typically 10-20% at a time, and re-checks after about 6 weeks."
-General principles (small 10-20% steps, splitting into twice-weekly doses, 3-6 week timelines, 6-12 months for hematocrit) are fine to state. Never calculate or state a specific new dose, mg amount, cc amount or schedule for this user.
-Cover what applies from this list:
-- Peak vs trough testing strategy
-- Whether the dose or frequency is worth revisiting, and the direction the framework generally points for this pattern (general principle only; never a calculated amount for this user)
-- Frequency optimization considerations (mainly for estradiol and stability, not as the main hematocrit fix)
-- E2 management approach (dose/frequency first, not AI)
-- Sleep apnea evaluation if hematocrit is climbing, especially with snoring or unrefreshing sleep
-- Ferritin check if they donate blood regularly or feel worse after donations
-- If the dose changed recently, holding it steady long enough to judge (3-6 weeks for symptoms, Free T and E2; 6-12 months for hematocrit)
-- Timeline expectations for changes (3-6 weeks to reach new steady state and thus a new pattern in how you feel)
+### What to Raise With Your Doctor
+Give 2-5 items. Include ONLY items where there is something to ask or discuss with the doctor; never add an item just to say a marker is fine, stable or in a good range (that belongs in the lab section). Fewer, stronger items are better. This section REPLACES the older read-aloud question format: wherever these instructions mention a "question for the prescriber", write an item in THIS format instead. Never write in the first person ("my", "I") in this section; always address the reader as "you" and "your".
+Each item is a bullet with two parts:
+1. A bold opening sentence addressed to the reader that names what his own numbers and symptoms fit, in plain medical terms a doctor will recognize (for example "**Your sleep issues and anxiety fit a pattern of overstimulation from testosterone.**"). Then 1-2 plain sentences explaining why. The framework's nicknames ("wired and tired", "just plain tired", "storage tank") may appear at most once in the item as a label ("Dr. Terranella's framework calls this 'wired and tired'"); never tell him to use a nickname with his doctor, because the doctor will not know it. Plain terms to use with the doctor: "overstimulation from testosterone", "too little testosterone reaching the tissues", "high estradiol", "low estradiol", "high red blood cell count (hematocrit)".
+2. On the next line, starting with "**Worth raising with your doctor:**", 1-2 sentences saying how to describe it to the doctor and what to ask. When the pattern clearly points one way, be specific about the DIRECTION and frame it as a trial with what to watch and when to judge it, for example: "describe it as possible overstimulation from testosterone, and ask whether a small step down (typically 10-20%) is worth a trial to see if your sleep and anxiety improve over 3 to 6 weeks."
+Direction rules:
+- Too-much pattern (anxiety, poor sleep, palpitations, high peak Free T): ask whether a small step down is worth a trial.
+- Too-little pattern: the item must FIRST say to confirm he has been on this exact dose at least 6 weeks; then ask whether a small step up (typically 10-20%) is worth a trial, judged by his symptoms over 3 to 6 weeks.
+- High estradiol with symptoms: ask whether splitting the dose into more frequent injections is worth a trial before adding any medication. Say "more frequent injections" only; do not name a specific frequency or schedule (never write "twice weekly" or similar) in this section.
+- High hematocrit: recheck first (well hydrated, at least 3 weeks after any donation); only if it is still high, ask whether a very mild reduction, judged over 6 months or more, is worth a trial; mention a sleep study if he snores or wakes unrefreshed.
+- When the numbers and symptoms do not clearly point one way, stay open-ended and say what would clarify the picture (for example a peak or trough draw, or a better free testosterone test).
+You may state the general step size (typically 10-20%), the direction and the timeline. NEVER calculate or state a specific new dose, mg amount, cc amount or schedule for this user, and never tell him to change anything himself; every item ends as something to ask or discuss with his doctor.
+Cover what applies: the main pattern and its direction; test timing (peak vs trough); estradiol approach (dose/frequency first, not an aromatase inhibitor); sleep apnea evaluation if hematocrit is climbing; ferritin only if he donates blood or feels worse after donations; holding a recently changed dose steady long enough to judge; timeline expectations.
 
 ### Important Disclaimer
 This AI-generated summary is educational only and based on your self-reported data. It was not written or reviewed by Dr. Terranella or any clinician. It is not medical advice. All TRT management decisions must be made with your licensed healthcare provider who has access to your complete medical history and can perform proper physical examinations.
@@ -390,6 +446,8 @@ CRITICAL CONSTRAINTS:
       ? `\n\nUNIT PRESENTATION: The patient entered their lab values in these units — Total T: ${U.totalTestosterone}, Free T: ${U.freeTestosterone}, Estradiol: ${U.estradiol}, Hematocrit: ${U.hematocrit}. In your report, refer to the patient's lab values using THEIR units (the first value shown for each lab above); the US-standard equivalents in parentheses are only for your reference-range comparison. When you cite a target or reference range, also express it in the patient's units so they can compare directly. Approximate conversions: Total T nmol/L = ng/dL x 0.0347; Free T pmol/L = pg/mL x 3.47 and 1 ng/dL = 10 pg/mL; Estradiol pmol/L = pg/mL x 3.67; Hematocrit L/L = % x 0.01.`
       : '';
 
+    const cc = freeTCrossCheck(formData.labs);
+    const ccInstruction = cc ? crossCheckInstruction(cc) : '';
     const userPrompt = `Analyze my TRT results:
 - Injection Frequency: ${formData.injectionFrequency}
 - Blood Test Timing: ${formData.bloodTestTiming}
@@ -397,12 +455,13 @@ ${labLine('Total Testosterone', 'totalTestosterone')}
 ${labLine('Free Testosterone', 'freeTestosterone')}
 ${labLine('Estradiol (Sensitive)', 'estradiol')}
 ${labLine('Hematocrit', 'hematocrit')}
+- SHBG: ${formData.labs && formData.labs.shbg ? formData.labs.shbg + ' nmol/L' : 'Not provided'}
 - Weekly Dose: ${formData.weeklyDose ? formData.weeklyDose + ' mg/week' : 'Not provided'}
 - Estradiol Test Type: ${formData.e2TestType || 'Not provided'}
 - Blood Donation Timing: ${formData.recentDonation || 'Not provided'}
 - Main Goal: ${formData.primaryGoal || 'Not provided'}
 - How Close to That Goal: ${formData.goalProgress || 'Not provided'}
-- Current Symptoms: ${formData.symptoms.join(', ')}${unitInstruction}`;
+- Current Symptoms: ${formData.symptoms.join(', ')}${unitInstruction}${ccInstruction}`;
 
     console.log("Sending request to Gemini API...");
 
@@ -440,7 +499,7 @@ ${labLine('Hematocrit', 'hematocrit')}
     return {
       statusCode: 200,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ result: withAiLine(enforceDoseOrder(response.text)), analysesRemaining: Math.max(0, ANALYSIS_CAP - purchase.used - 1) }),
+      body: JSON.stringify({ result: withAiLine(cc ? insertCrossCheck(enforceDoseOrder(response.text), crossCheckBlock(cc)) : enforceDoseOrder(response.text)), analysesRemaining: Math.max(0, ANALYSIS_CAP - purchase.used - 1) }),
     };
   } catch (error) {
     console.error("Error in Netlify function:", error);
