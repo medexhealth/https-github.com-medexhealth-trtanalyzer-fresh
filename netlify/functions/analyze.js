@@ -95,6 +95,8 @@ const DOCTOR_HEADINGS = ["### What to Raise With Your Doctor", "### Questions fo
 // If any item leans toward raising the dose without the time-on-dose check, add that check as the first item.
 function enforceDoseOrder(text) {
   let t = String(text || "").replace(/\bThe most logical next step\b/g, "One thing worth discussing").replace(/\b(?:is )?the most logical next step\b/gi, "is worth discussing").replace(/\bconfirms that\b/g, "suggests that").replace(/\bconfirms\b/g, "supports");
+  // Always start the "Worth raising" part on its own indented line.
+  t = t.replace(/[ \t]*\n?[ \t]*\*\*Worth raising with your doctor:\*\*/g, "\n  **Worth raising with your doctor:**");
   let i = -1, h = "";
   for (const cand of DOCTOR_HEADINGS) { const k = t.indexOf(cand); if (k >= 0) { i = k; h = cand; break; } }
   if (i < 0) return t;
@@ -393,14 +395,14 @@ Explain likely mechanisms using your clinical concepts. Use cautious language (c
 - Four-Phase System principles for optimization
 
 ### What to Raise With Your Doctor
-Give 3-5 items. This section REPLACES the older read-aloud question format: wherever these instructions mention a "question for the prescriber", write an item in THIS format instead. Never write in the first person ("my", "I") in this section; always address the reader as "you" and "your".
+Give 2-5 items. Include ONLY items where there is something to ask or discuss with the doctor; never add an item just to say a marker is fine, stable or in a good range (that belongs in the lab section). Fewer, stronger items are better. This section REPLACES the older read-aloud question format: wherever these instructions mention a "question for the prescriber", write an item in THIS format instead. Never write in the first person ("my", "I") in this section; always address the reader as "you" and "your".
 Each item is a bullet with two parts:
 1. A bold opening sentence addressed to the reader that names what his own numbers and symptoms fit, in plain medical terms a doctor will recognize (for example "**Your sleep issues and anxiety fit a pattern of overstimulation from testosterone.**"). Then 1-2 plain sentences explaining why. The framework's nicknames ("wired and tired", "just plain tired", "storage tank") may appear at most once in the item as a label ("Dr. Terranella's framework calls this 'wired and tired'"); never tell him to use a nickname with his doctor, because the doctor will not know it. Plain terms to use with the doctor: "overstimulation from testosterone", "too little testosterone reaching the tissues", "high estradiol", "low estradiol", "high red blood cell count (hematocrit)".
 2. On the next line, starting with "**Worth raising with your doctor:**", 1-2 sentences saying how to describe it to the doctor and what to ask. When the pattern clearly points one way, be specific about the DIRECTION and frame it as a trial with what to watch and when to judge it, for example: "describe it as possible overstimulation from testosterone, and ask whether a small step down (typically 10-20%) is worth a trial to see if your sleep and anxiety improve over 3 to 6 weeks."
 Direction rules:
 - Too-much pattern (anxiety, poor sleep, palpitations, high peak Free T): ask whether a small step down is worth a trial.
 - Too-little pattern: the item must FIRST say to confirm he has been on this exact dose at least 6 weeks; then ask whether a small step up (typically 10-20%) is worth a trial, judged by his symptoms over 3 to 6 weeks.
-- High estradiol with symptoms: ask whether splitting the dose into more frequent injections is worth a trial before adding any medication.
+- High estradiol with symptoms: ask whether splitting the dose into more frequent injections is worth a trial before adding any medication. Say "more frequent injections" only; do not name a specific frequency or schedule (never write "twice weekly" or similar) in this section.
 - High hematocrit: recheck first (well hydrated, at least 3 weeks after any donation); only if it is still high, ask whether a very mild reduction, judged over 6 months or more, is worth a trial; mention a sleep study if he snores or wakes unrefreshed.
 - When the numbers and symptoms do not clearly point one way, stay open-ended and say what would clarify the picture (for example a peak or trough draw, or a better free testosterone test).
 You may state the general step size (typically 10-20%), the direction and the timeline. NEVER calculate or state a specific new dose, mg amount, cc amount or schedule for this user, and never tell him to change anything himself; every item ends as something to ask or discuss with his doctor.
