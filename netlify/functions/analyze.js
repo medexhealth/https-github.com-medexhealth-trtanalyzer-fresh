@@ -96,7 +96,7 @@ const DOCTOR_HEADINGS = ["### What to Raise With Your Doctor", "### Questions fo
 function enforceDoseOrder(text) {
   let t = String(text || "").replace(/\bThe most logical next step\b/g, "One thing worth discussing").replace(/\b(?:is )?the most logical next step\b/gi, "is worth discussing").replace(/\bconfirms that\b/g, "suggests that").replace(/\bconfirms\b/g, "supports");
   // Always start the "Worth raising" part on its own indented line.
-  t = t.replace(/[ \t]*\n?[ \t]*\*\*Worth raising with your doctor:\*\*/g, "\n  **Worth raising with your doctor:**");
+  t = t.replace(/[ \t]*\n?[ \t]*(?:[-*\u2022][ \t]*\n?[ \t]*)?\*\*Worth raising with your doctor:\*\*/g, "\n  **Worth raising with your doctor:**");
   let i = -1, h = "";
   for (const cand of DOCTOR_HEADINGS) { const k = t.indexOf(cand); if (k >= 0) { i = k; h = cand; break; } }
   if (i < 0) return t;
