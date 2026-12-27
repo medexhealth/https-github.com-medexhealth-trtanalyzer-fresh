@@ -498,8 +498,13 @@ const App = () => {
                 }
             } catch (e) {
                 console.error("Error handling payment redirect:", e);
-                setAppState('AWAITING_PAYMENT');
             }
+            // The saved session is expired, unreadable, or already holds a finished report (for example a
+            // returning buyer who paid through a direct link). Start a fresh paid session instead of hanging.
+            const freshSession = { token: crypto.randomUUID(), expiry: Date.now() + 7 * 24 * 60 * 60 * 1000, paymentConfirmed: true, formData: null };
+            localStorage.setItem('analysisSession', JSON.stringify(freshSession));
+            setAnalysisSession(freshSession);
+            setAppState('FORM');
         }
         else if (stripeSessionId?.startsWith('cs_')) {
             // Paid on Stripe but no saved session in this browser (different device, incognito, or checkout retry).
