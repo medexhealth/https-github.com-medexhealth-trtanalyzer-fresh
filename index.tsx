@@ -61,7 +61,10 @@ const buildAnalysisPayload = (formData) => {
   (window as any).dataLayer = (window as any).dataLayer || [];
   (window as any).gtag = function gtag() { (window as any).dataLayer.push(arguments); };
   (window as any).gtag('js', new Date());
-  (window as any).gtag('config', 'G-YETQBRMWSM');
+  // The Stripe session ID in the return address unlocks a paid report, so strip it before GA sees the URL.
+  const cleanUrl = new URL(window.location.href);
+  cleanUrl.searchParams.delete('session_id');
+  (window as any).gtag('config', 'G-YETQBRMWSM', { page_location: cleanUrl.toString() });
 })();
 const trackEvent = (eventName, properties = {}) => {
   console.log(`[Analytics] Event: ${eventName}`, properties);
@@ -507,7 +510,7 @@ const App = () => {
         const storedSessionJSON = localStorage.getItem('analysisSession');
         if (stripeSessionId?.startsWith('cs_') && storedSessionJSON) {
             setAppState('VERIFYING_PAYMENT');
-            trackEvent('purchase_completed', { stripe_session_id: stripeSessionId, ab_variant: AB_CARD_TIMING, value: 19.99, currency: 'USD' });
+            trackEvent('purchase_completed', { ab_variant: AB_CARD_TIMING, value: 19.99, currency: 'USD' });
             window.history.replaceState({}, document.title, window.location.pathname);
             try {
                 const session = JSON.parse(storedSessionJSON);
@@ -536,7 +539,7 @@ const App = () => {
         }
         else if (stripeSessionId?.startsWith('cs_')) {
             // Paid on Stripe but no saved session in this browser (different device, incognito, or checkout retry).
-            trackEvent('purchase_completed', { stripe_session_id: stripeSessionId, ab_variant: AB_CARD_TIMING, value: 19.99, currency: 'USD', recovered: 'no_session' });
+            trackEvent('purchase_completed', { ab_variant: AB_CARD_TIMING, value: 19.99, currency: 'USD', recovered: 'no_session' });
             window.history.replaceState({}, document.title, window.location.pathname);
             const rescueSession = { token: crypto.randomUUID(), expiry: Date.now() + 7 * 24 * 60 * 60 * 1000, paymentConfirmed: true, formData: null };
             localStorage.setItem('analysisSession', JSON.stringify(rescueSession));
@@ -891,7 +894,7 @@ const App = () => {
                                                         }
                                                         return;
                                                     }
-                                                    trackEvent('payment_verified', { paymentId: trimmedCode });
+                                                    trackEvent('payment_verified');
                                                     try { localStorage.setItem('paymentRef', trimmedCode); localStorage.removeItem('analysesRemaining'); } catch (e) {}
                                                     const storedSessionJSON = localStorage.getItem('analysisSession');
                                                     if (storedSessionJSON) {
